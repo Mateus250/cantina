@@ -158,6 +158,11 @@ table.prod th{font-size:13px;color:var(--muted);font-weight:600}
 table.prod .r{text-align:right}
 table.prod tr:last-child td{border-bottom:0}
 table.prod tfoot td{font-weight:800}
+table.prod tr.main.has-sub td{border-bottom:0;padding-bottom:4px}
+table.prod tr.sub td{border-bottom:0;padding-top:3px;padding-bottom:3px;font-size:14px;color:var(--muted)}
+table.prod tr.sub td:first-child{padding-left:28px}
+table.prod tr.sub.last td{border-bottom:1px solid var(--line);padding-bottom:11px}
+table.prod tbody tr.sub.last:last-child td{border-bottom:0}
 
 .sale{background:var(--surface);border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:8px}
 .sale .h{display:flex;align-items:flex-start;gap:10px}
@@ -795,6 +800,30 @@ nav.tabs button:active{transform:none}
   const el = (tag, props={}, kids=[]) => { const e=document.createElement(tag); for(const k in props){ const v=props[k]; if(v==null) continue; if(k==="text") e.textContent=v; else if(k==="class") e.className=v; else if(k.startsWith("on")) e.addEventListener(k.slice(2),v); else e.setAttribute(k,v); } (Array.isArray(kids)?kids:[kids]).forEach(c=>c!=null&&e.append(c)); return e; };
   const optText = i => (i.opcoes&&i.opcoes.length) ? i.opcoes.join(", ") : "";
   const itemText = i => i.qtd+"× "+i.nome+(optText(i)?" ("+optText(i)+")":"");
+  /* "o que saiu": soma por produto e, dentro dele, por opção marcada (com queijo, sem queijo...) */
+  function aggProdutos(sold){
+    const m={};
+    sold.forEach(s=>s.itens.forEach(i=>{
+      const p=m[i.nome]=m[i.nome]||{nome:i.nome,q:0,v:0,subs:{}};
+      p.q+=i.qtd; p.v+=i.qtd*i.preco;
+      const op=optText(i), sb=p.subs[op]=p.subs[op]||{op,q:0,v:0};
+      sb.q+=i.qtd; sb.v+=i.qtd*i.preco;
+    }));
+    return Object.values(m).sort((a,b)=>b.v-a.v).map(p=>{
+      const subs=Object.values(p.subs).sort((a,b)=>b.q-a.q||a.op.localeCompare(b.op));
+      // só mostra o detalhe quando há alguma opção marcada
+      return {...p, subs: subs.some(x=>x.op) ? subs.map(x=>({...x, op:x.op||"sem opção marcada"})) : []};
+    });
+  }
+  function prodTable(list,total){
+    const tb=el("tbody");
+    list.forEach(p=>{
+      tb.append(el("tr",{class:"main"+(p.subs.length?" has-sub":"")},[el("td",{text:p.nome}),el("td",{class:"r",text:String(p.q)}),el("td",{class:"r",text:brl(p.v)})]));
+      p.subs.forEach((x,j)=>tb.append(el("tr",{class:"sub"+(j===p.subs.length-1?" last":"")},[el("td",{text:x.op}),el("td",{class:"r",text:String(x.q)}),el("td",{class:"r",text:brl(x.v)})])));
+    });
+    return el("div",{style:"overflow-x:auto"},el("table",{class:"prod"},[ el("thead",{},el("tr",{},[el("th",{text:"Produto"}),el("th",{class:"r",text:"Qtd"}),el("th",{class:"r",text:"Valor"})])), tb,
+      el("tfoot",{},el("tr",{},[el("td",{text:"Total"}),el("td",{class:"r",text:String(list.reduce((a,p)=>a+p.q,0))}),el("td",{class:"r",text:brl(total)})])) ]));
+  }
   const itemsText = its => its.map(itemText).join(", ");
   const lineKey = i => i.id+"|"+(i.opcoes||[]).join(",");
   const newId = () => (crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c==="x"?r:(r&3|8)).toString(16);}));
@@ -1241,13 +1270,11 @@ nav.tabs button:active{transform:none}
     $("mSub").textContent=sold.length ? sold.length+(sold.length===1?" pedido":" pedidos")+" · média de "+brl(Math.round(vend/sold.length))+" por pedido" : "Nenhuma venda neste mês";
     $("mRec").textContent=brl(vDin+vPix);
     $("mDin").textContent=brl(vDin); $("mPix").textContent=brl(vPix); $("mDue").textContent=brl(due);
-    const agg={}; sold.forEach(s=>s.itens.forEach(i=>{ agg[i.nome]=agg[i.nome]||{q:0,v:0}; agg[i.nome].q+=i.qtd; agg[i.nome].v+=i.qtd*i.preco; }));
-    const pt=$("mProd"); pt.textContent=""; const keys=Object.keys(agg).sort((a,b)=>agg[b].v-agg[a].v);
-    if(!keys.length) pt.append(el("div",{class:"empty",text:"Nenhuma venda neste mês."}));
+    const lista=aggProdutos(sold);
+    const pt=$("mProd"); pt.textContent="";
+    if(!lista.length) pt.append(el("div",{class:"empty",text:"Nenhuma venda neste mês."}));
     else{
-      const tb=el("tbody"); keys.forEach(k=>tb.append(el("tr",{},[el("td",{text:k}),el("td",{class:"r",text:String(agg[k].q)}),el("td",{class:"r",text:brl(agg[k].v)})])));
-      pt.append(el("div",{style:"overflow-x:auto"},el("table",{class:"prod"},[ el("thead",{},el("tr",{},[el("th",{text:"Produto"}),el("th",{class:"r",text:"Qtd"}),el("th",{class:"r",text:"Valor"})])), tb,
-        el("tfoot",{},el("tr",{},[el("td",{text:"Total"}),el("td",{class:"r",text:String(keys.reduce((a,k)=>a+agg[k].q,0))}),el("td",{class:"r",text:brl(vend)})])) ])));
+      pt.append(prodTable(lista,vend));
     }
     const ml=$("mDias"); ml.textContent="";
     if(!dias.length){ ml.append(el("div",{class:"empty",text:"Os dias com venda aparecem aqui."})); return; }
@@ -1291,13 +1318,11 @@ nav.tabs button:active{transform:none}
     bar[0].style.width=pct(vDin); bar[1].style.width=pct(vPix); bar[2].style.width=pct(due);
     $("tCaixa").textContent=brl(fundo+din);
     $("tCalc").textContent=brl(fundo)+" de troco + "+brl(din)+" em dinheiro"+(old?" (inclui "+brl(old)+" de fiado de outros dias)":"");
-    const agg={}; sold.forEach(s=>s.itens.forEach(i=>{ agg[i.nome]=agg[i.nome]||{q:0,v:0}; agg[i.nome].q+=i.qtd; agg[i.nome].v+=i.qtd*i.preco; }));
-    const pt=$("prodTable"); pt.textContent=""; const keys=Object.keys(agg).sort((a,b)=>agg[b].v-agg[a].v);
-    if(!keys.length) pt.append(el("div",{class:"empty",text:"Nenhuma venda neste dia."}));
+    const lista=aggProdutos(sold);
+    const pt=$("prodTable"); pt.textContent="";
+    if(!lista.length) pt.append(el("div",{class:"empty",text:"Nenhuma venda neste dia."}));
     else{
-      const tb=el("tbody"); keys.forEach(k=>tb.append(el("tr",{},[el("td",{text:k}),el("td",{class:"r",text:String(agg[k].q)}),el("td",{class:"r",text:brl(agg[k].v)})])));
-      pt.append(el("div",{style:"overflow-x:auto"},el("table",{class:"prod"},[ el("thead",{},el("tr",{},[el("th",{text:"Produto"}),el("th",{class:"r",text:"Qtd"}),el("th",{class:"r",text:"Valor"})])), tb,
-        el("tfoot",{},el("tr",{},[el("td",{text:"Total"}),el("td",{class:"r",text:String(keys.reduce((a,k)=>a+agg[k].q,0))}),el("td",{class:"r",text:brl(vend)})])) ])));
+      pt.append(prodTable(lista,vend));
     }
     // fechamento pronto para mandar no WhatsApp (a pessoa escolhe o contato ou grupo)
     const fiados=groups(sold.filter(s=>s.status==="pendente")).map(g=>{ const p=g[0].pessoaId&&pessoaById(g[0].pessoaId); return "• "+((p&&p.nome)||g[0].nome||"Sem nome")+": "+brl(sum(g)); });
@@ -1305,7 +1330,7 @@ nav.tabs button:active{transform:none}
       "*Total do dia: "+brl(vend)+"* ("+sold.length+(sold.length===1?" pedido)":" pedidos)"),
       "💵 Dinheiro: "+brl(vDin), "📱 Pix: "+brl(vPix), "📝 Fiado: "+brl(due),"",
       "Caixa: "+brl(fundo+din)+" ("+brl(fundo)+" de troco + "+brl(din)+" em dinheiro"+(old?", inclui "+brl(old)+" de fiado de outros dias":"")+")",
-      ...(keys.length?["","*O que saiu*",...keys.map(k=>agg[k].q+"× "+k+" · "+brl(agg[k].v))]:[]),
+      ...(lista.length?["","*O que saiu*",...lista.flatMap(p=>[p.q+"× "+p.nome+" · "+brl(p.v), ...p.subs.map(x=>"   ↳ "+x.q+"× "+x.op)])]:[]),
       ...(fiados.length?["","*Ficou no fiado*",...fiados]:[])].join("\n");
     const fb=$("btnFech"); fb.href="https://wa.me/?text="+encodeURIComponent(msg); fb.setAttribute("aria-disabled",String(!sold.length));
     const dl=$("dayList"); dl.textContent="";
